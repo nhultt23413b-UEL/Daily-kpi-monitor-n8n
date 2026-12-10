@@ -1,0 +1,174 @@
+{
+  "name": "Daily KPI Monitor (simulated data)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Daily KPI Monitor (simulated data)\nPurpose: monitor daily transactions and active users, and raise an alert when either drops 10% or more versus the previous day.\nData: 14 days of synthetic data generated inside the workflow. No external apps are connected.\nHow to run: click Execute Workflow, then open each node to inspect its output.",
+        "height": 150,
+        "width": 1000,
+        "color": 7
+      },
+      "id": "s0",
+      "name": "Sticky Note - Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-40, -230]
+    },
+    {
+      "parameters": {
+        "content": "## Stage 1: Simulate data\nGenerate 14 days of synthetic records: date, transactions, successful transactions, active users. The last day contains a deliberate drop to test the alert path.",
+        "height": 200,
+        "width": 380,
+        "color": 4
+      },
+      "id": "s1",
+      "name": "Sticky Note - Stage 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-40, -50]
+    },
+    {
+      "parameters": {
+        "content": "## Stage 2: Calculate KPIs\nSuccess rate, day-over-day change in transactions and active users, and an alert flag when either change is -10% or lower.",
+        "height": 200,
+        "width": 240,
+        "color": 5
+      },
+      "id": "s2",
+      "name": "Sticky Note - Stage 2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [560, -50]
+    },
+    {
+      "parameters": {
+        "content": "## Stage 3: Validate data\nBefore any alert is produced, check: valid date format, sorted and unique dates, non-negative integer counts, successful <= transactions, active users > 0 when transactions > 0, success rate within 0-100%. Any failure stops the workflow with an error that lists every problem.",
+        "height": 200,
+        "width": 440,
+        "color": 3
+      },
+      "id": "s3",
+      "name": "Sticky Note - Stage 3",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [860, -50]
+    },
+    {
+      "parameters": {
+        "content": "## Stage 4: Anomaly check and output\nIf the latest day is flagged, build an ALERT with severity (HIGH if a drop is 25% or more, otherwise MEDIUM), the reasons, and the key metrics. Otherwise record a STABLE status.",
+        "height": 200,
+        "width": 560,
+        "color": 6
+      },
+      "id": "s4",
+      "name": "Sticky Note - Stage 4",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1460, -50]
+    },
+    {
+      "parameters": {},
+      "id": "n1",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 350]
+    },
+    {
+      "parameters": {
+        "jsCode": "const days = 14;\nconst start = Date.UTC(2026, 10, 27);\nconst out = [];\nfor (let i = 0; i < days; i++) {\n  const date = new Date(start + i * 86400000).toISOString().slice(0, 10);\n  let transactions = 1000 + Math.round(30 * Math.sin(i)) + i * 5;\n  let activeUsers = Math.round(transactions * 0.45);\n  if (i === days - 1) {\n    transactions = Math.round(transactions * 0.72);\n    activeUsers = Math.round(activeUsers * 0.7);\n  }\n  const successful = Math.round(transactions * (0.93 + 0.02 * Math.cos(i)));\n  out.push({ json: { date: date, transactions: transactions, successful: successful, active_users: activeUsers } });\n}\nreturn out;"
+      },
+      "id": "n2",
+      "name": "Generate Simulated Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [300, 350]
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all().map(i => i.json);\nconst out = rows.map((r, idx) => {\n  const prev = idx > 0 ? rows[idx - 1] : null;\n  const success_rate = r.transactions > 0 ? +(r.successful / r.transactions * 100).toFixed(2) : null;\n  const tx_change_pct = prev && prev.transactions > 0 ? +((r.transactions - prev.transactions) / prev.transactions * 100).toFixed(2) : null;\n  const active_change_pct = prev && prev.active_users > 0 ? +((r.active_users - prev.active_users) / prev.active_users * 100).toFixed(2) : null;\n  const alert = prev !== null && ((tx_change_pct !== null && tx_change_pct <= -10) || (active_change_pct !== null && active_change_pct <= -10));\n  return { json: Object.assign({}, r, { success_rate: success_rate, tx_change_pct: tx_change_pct, active_change_pct: active_change_pct, alert: alert }) };\n});\nreturn out;"
+      },
+      "id": "n3",
+      "name": "Calculate KPIs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [600, 350]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all().map(i => i.json);\nconst errors = [];\nconst isCount = v => Number.isInteger(v) && v >= 0;\nif (items.length < 2) errors.push('need at least 2 days of data');\nconst dates = items.map(r => r.date);\nif (new Set(dates).size !== dates.length) errors.push('duplicate dates found');\nif (dates.some((d, i) => i > 0 && d <= dates[i - 1])) errors.push('dates are not in ascending order');\nfor (const r of items) {\n  const tag = r.date || '(no date)';\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(r.date || '')) errors.push(tag + ': invalid date format');\n  if (!isCount(r.transactions) || !isCount(r.successful) || !isCount(r.active_users)) errors.push(tag + ': counts must be non-negative integers');\n  if (isCount(r.transactions) && isCount(r.successful) && r.successful > r.transactions) errors.push(tag + ': successful transactions exceed total transactions');\n  if (r.transactions > 0 && r.active_users === 0) errors.push(tag + ': zero active users while transactions exist');\n  if (r.success_rate === null || r.success_rate < 0 || r.success_rate > 100) errors.push(tag + ': success rate missing or outside 0-100%');\n}\nif (errors.length > 0) throw new Error('Validation failed: ' + errors.join(' | '));\nreturn $input.all();"
+      },
+      "id": "n4",
+      "name": "Validate Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 350]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst latest = items[items.length - 1].json;\nreturn [{ json: Object.assign({}, latest, { days_validated: items.length }) }];"
+      },
+      "id": "n5",
+      "name": "Get Latest Day",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1200, 350]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "cond1",
+              "leftValue": "={{ $json.alert }}",
+              "rightValue": "",
+              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "n6",
+      "name": "Anomaly Detected?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1500, 350]
+    },
+    {
+      "parameters": {
+        "jsCode": "const r = $input.first().json;\nconst reasons = [];\nif (r.tx_change_pct <= -10) reasons.push('transactions down ' + Math.abs(r.tx_change_pct) + '%');\nif (r.active_change_pct <= -10) reasons.push('active users down ' + Math.abs(r.active_change_pct) + '%');\nconst severity = (r.tx_change_pct <= -25 || r.active_change_pct <= -25) ? 'HIGH' : 'MEDIUM';\nreturn [{ json: {\n  status: 'ALERT',\n  severity: severity,\n  date: r.date,\n  title: 'KPI alert on ' + r.date + ': ' + reasons.join(', '),\n  transactions: r.transactions,\n  tx_change_pct: r.tx_change_pct,\n  active_users: r.active_users,\n  active_change_pct: r.active_change_pct,\n  success_rate: r.success_rate,\n  suggested_action: 'Check payment errors, campaign changes and system incidents for this date.',\n  days_validated: r.days_validated\n} }];"
+      },
+      "id": "n7",
+      "name": "Build Alert Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1800, 200]
+    },
+    {
+      "parameters": {
+        "jsCode": "const r = $input.first().json;\nreturn [{ json: {\n  status: 'STABLE',\n  severity: 'NONE',\n  date: r.date,\n  title: 'KPIs stable on ' + r.date,\n  transactions: r.transactions,\n  tx_change_pct: r.tx_change_pct,\n  active_users: r.active_users,\n  active_change_pct: r.active_change_pct,\n  success_rate: r.success_rate,\n  suggested_action: 'No action needed.',\n  days_validated: r.days_validated\n} }];"
+      },
+      "id": "n8",
+      "name": "Build Stable Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1800, 500]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": { "main": [[{ "node": "Generate Simulated Data", "type": "main", "index": 0 }]] },
+    "Generate Simulated Data": { "main": [[{ "node": "Calculate KPIs", "type": "main", "index": 0 }]] },
+    "Calculate KPIs": { "main": [[{ "node": "Validate Data", "type": "main", "index": 0 }]] },
+    "Validate Data": { "main": [[{ "node": "Get Latest Day", "type": "main", "index": 0 }]] },
+    "Get Latest Day": { "main": [[{ "node": "Anomaly Detected?", "type": "main", "index": 0 }]] },
+    "Anomaly Detected?": {
+      "main": [
+        [{ "node": "Build Alert Output", "type": "main", "index": 0 }],
+        [{ "node": "Build Stable Output", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": { "executionOrder": "v1" }
+}
